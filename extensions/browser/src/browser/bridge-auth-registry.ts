@@ -1,0 +1,18 @@
+import type { BrowserControlAuth } from "./control-auth.js";
+
+const authByPort = new Map<number, BrowserControlAuth>();
+
+export function setBridgeAuthForPort(port: number, auth: BrowserControlAuth): void {
+  if (!Number.isFinite(port) || port <= 0) {
+    return;
+  }
+  authByPort.set(port, auth);
+}
+
+export function getBridgeAuthForPort(port: number): BrowserControlAuth | undefined {
+  return authByPort.get(port);
+}
+
+export function deleteBridgeAuthForPort(port: number): void {
+  authByPort.delete(port);
+}

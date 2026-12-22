@@ -1,0 +1,5 @@
+[workspace]
+members = ["crab-acceptance", "openclaw-gateway-client", "openclaw-node-host"]
+# Keep native-only checks independent of the built app and headless Chrome.
+default-members = ["openclaw-gateway-client", "openclaw-node-host"]
+resolver = "2"

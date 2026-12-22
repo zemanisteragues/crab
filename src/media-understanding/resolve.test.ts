@@ -1,0 +1,196 @@
+import type { ProviderModelRef } from "@openclaw/model-catalog-core/model-catalog-refs";
+import { setCurrentManifestModelIdNormalizationPolicies } from "@openclaw/model-catalog-core/provider-model-id-normalization";
+import { MAX_TIMER_TIMEOUT_MS } from "@openclaw/normalization-core/number-coercion";
+import { describe, expect, it } from "vitest";
+import type { OpenClawConfig } from "../config/types.js";
+import type { MediaUnderstandingModelConfig } from "../config/types.tools.js";
+import { resolveMediaRuntimeTimeoutMs, resolveModelEntries, resolveTimeoutMs } from "./resolve.js";
+import type { MediaUnderstandingCapability } from "./types.js";
+
+const providerRegistry = new Map<string, { capabilities: MediaUnderstandingCapability[] }>([
+  ["openai", { capabilities: ["image"] }],
+  ["groq", { capabilities: ["audio"] }],
+]);
+
+function resolve(
+  models: MediaUnderstandingModelConfig[],
+  capability: MediaUnderstandingCapability,
+  preferredModel?: string,
+  modelOverride?: ProviderModelRef,
+) {
+  const cfg: OpenClawConfig = { tools: { media: { models } } };
+  return resolveModelEntries({
+    cfg,
+    capability,
+    config: { preferredModel },
+    providerRegistry,
+    modelOverride,
+  });
+}
+
+describe("media timeout resolution", () => {
+  it("caps configured media timeout seconds to timer-safe values", () => {
+    expect(resolveTimeoutMs(Number.MAX_VALUE, 60)).toBe(MAX_TIMER_TIMEOUT_MS);
+    expect(resolveTimeoutMs(undefined, Number.MAX_VALUE)).toBe(MAX_TIMER_TIMEOUT_MS);
+  });
+
+  it("caps explicit runtime timeout milliseconds to timer-safe values", () => {
+    expect(resolveMediaRuntimeTimeoutMs(Number.MAX_SAFE_INTEGER)).toBe(MAX_TIMER_TIMEOUT_MS);
+    expect(resolveMediaRuntimeTimeoutMs(undefined)).toBe(30_000);
+  });
+});
+
+describe("resolveModelEntries", () => {
+  it.each(["audio", "video"] as const)(
+    "pins an explicit %s model, reusing only its exact configured descriptor",
+    (capability) => {
+      const other = { provider: "google", model: "configured", capabilities: [capability] };
+      const exact = { ...other, provider: "openai", model: "whisper-1", baseUrl: "https://a.test" };
+      const pinned = (models: MediaUnderstandingModelConfig[]) =>
+        resolveModelEntries({
+          cfg: { tools: { media: { models } } },
+          capability,
+          providerRegistry,
+          modelOverride: { provider: "openai", model: "whisper-1" },
+        });
+      const requested = [{ entry: { provider: "openai", model: "whisper-1" } }];
+      expect(pinned([])).toEqual(requested);
+      expect(pinned([other])).toEqual(requested);
+      expect(pinned([other, exact])).toEqual([
+        { entry: exact, configuredModelIndex: 1, secretOwnerId: "media-model:shared:1" },
+      ]);
+    },
+  );
+
+  it("uses the implicit audio default's endpoint only for that pin", () => {
+    const implicit = { provider: "groq", baseUrl: "https://proxy.test" };
+    const exact = { ...implicit, model: "default", baseUrl: "https://explicit.test" };
+    const endpoint = (model: string, models: MediaUnderstandingModelConfig[] = [implicit]) =>
+      resolveModelEntries({
+        cfg: { tools: { media: { models } } },
+        capability: "audio",
+        providerRegistry,
+        modelOverride: { provider: "groq", model },
+        defaultModel: "default",
+      })[0]?.entry.baseUrl;
+    expect(endpoint("default")).toBe(implicit.baseUrl);
+    expect(endpoint("different")).toBeUndefined();
+    expect(endpoint("default", [implicit, exact])).toBe(exact.baseUrl);
+  });
+
+  it.each([
+    "pin",
+    "prefixed pin",
+    "qualified preference",
+    "bare preference",
+    "provider preference",
+    "aliased provider preference",
+  ] as const)(
+    "keeps the configured account for a literal %s ahead of equivalent aliases",
+    (mode) => {
+      const model = "gemini-3-flash-preview";
+      const alias: MediaUnderstandingModelConfig = {
+        provider: mode === "provider preference" ? "gemini" : "google",
+        model: mode === "provider preference" ? model : "gemini-3-flash",
+        profile: "google:alias",
+        capabilities: ["audio"],
+      };
+      const canonical = mode === "prefixed pin" ? `google/${model}` : model;
+      const models = [
+        alias,
+        { ...alias, provider: "google", model: canonical, profile: "google:canonical" },
+      ];
+      const pin = mode.endsWith("pin") ? { provider: "google", model } : undefined;
+      const preferred = pin
+        ? undefined
+        : mode === "bare preference"
+          ? model
+          : `${mode === "aliased provider preference" ? "gemini" : "google"}/${model}`;
+      expect(resolve(models, "audio", preferred, pin)[0]?.entry.profile).toBe("google:canonical");
+    },
+  );
+
+  it("matches aliases declared by the active provider manifest", () => {
+    const entry: MediaUnderstandingModelConfig = {
+      provider: "acme",
+      model: "vision-v2",
+      profile: "acme:work",
+      capabilities: ["image"],
+    };
+    setCurrentManifestModelIdNormalizationPolicies(
+      new Map([["acme", { aliases: { quick: "vision-v2" } }]]),
+    );
+    try {
+      expect(
+        resolve([entry], "image", undefined, { provider: "acme", model: "quick" })[0]?.entry
+          .profile,
+      ).toBe("acme:work");
+    } finally {
+      setCurrentManifestModelIdNormalizationPolicies(undefined);
+    }
+  });
+
+  it("uses provider capabilities for shared entries without explicit caps", () => {
+    const models = [{ provider: "openai", model: "gpt-5.4" }];
+    const imageEntries = resolve(models, "image");
+    expect(imageEntries).toMatchObject([
+      {
+        entry: { provider: "openai", model: "gpt-5.4" },
+        secretOwnerId: "media-model:shared:0",
+      },
+    ]);
+
+    expect(resolve(models, "audio")).toHaveLength(0);
+  });
+
+  it.each([
+    { provider: "google", model: "gemini-3-flash-preview", preferred: "google/gemini-3-flash" },
+    { provider: "google", model: "gemini-3-flash-preview", preferred: "gemini-3-flash" },
+    {
+      provider: "together",
+      model: "moonshotai/Kimi-K2.6",
+      preferred: "together/moonshotai/Kimi-K2.5",
+    },
+  ])(
+    "orders media entries by the normalized preference $preferred",
+    ({ provider, model, preferred }) => {
+      const imageEntries = resolve(
+        [
+          { type: "cli", command: "unused-media-fixture" },
+          { provider, model: "other-model", capabilities: ["image"] },
+          { provider, model, capabilities: ["image"] },
+        ],
+        "image",
+        preferred,
+      );
+      expect(imageEntries).toMatchObject([
+        { entry: { model }, secretOwnerId: "media-model:shared:2" },
+        { entry: { model: "other-model" }, secretOwnerId: "media-model:shared:1" },
+      ]);
+    },
+  );
+
+  it("ranks an exact provider-qualified preference above a matching bare model id", () => {
+    const entries = resolve(
+      [
+        { provider: "openrouter", model: "openai/gpt-5.4", capabilities: ["image"] },
+        { provider: "openai", model: "gpt-5.4", capabilities: ["image"] },
+      ],
+      "image",
+      "openai/gpt-5.4",
+    );
+    expect(entries[0]?.entry).toMatchObject({ provider: "openai", model: "gpt-5.4" });
+  });
+
+  it("prefers a provider-default entry without requiring a model id", () => {
+    const entries = resolve(
+      [
+        { provider: "groq", model: "whisper-large-v3", capabilities: ["audio"] },
+        { provider: "openai", capabilities: ["audio"] },
+      ],
+      "audio",
+      "provider:openai",
+    );
+    expect(entries[0]?.entry.provider).toBe("openai");
+  });
+});

@@ -1,0 +1,5 @@
+export const memoryExtensionTestRoots = ["extensions/memory-lancedb", "extensions/memory-wiki"];
+
+export function isMemoryExtensionRoot(root) {
+  return memoryExtensionTestRoots.includes(root);
+}

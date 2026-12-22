@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crab Test Lab</title>
+    <link rel="icon" href="/crab.svg" type="image/svg+xml" />
+    <link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <div class="brand">
+          <img src="/crab.svg" alt="" width="40" height="36" />Crab <span>Test Lab</span>
+        </div>
+        <nav aria-label="Dashboard"></nav>
+        <div class="utilities">
+          <span id="connection" role="status">Connecting</span>
+          <button
+            class="icon-button"
+            id="theme"
+            aria-label="Toggle theme"
+            title="Toggle theme"
+          ></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="notice" role="alert" hidden></div>
+      <div id="content"><div class="empty">Loading local results…</div></div>
+    </main>
+    <dialog aria-labelledby="run-name">
+      <form method="dialog">
+        <button class="icon-button" aria-label="Close" type="submit">×</button>
+      </form>
+      <div id="details"></div>
+    </dialog>
+  </body>
+</html>

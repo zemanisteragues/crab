@@ -1,0 +1,4 @@
+export function normalizeTelegramStateAccountId(accountId?: string): string {
+  const trimmed = accountId?.trim();
+  return trimmed ? trimmed.replace(/[^a-z0-9._-]+/gi, "_") : "default";
+}

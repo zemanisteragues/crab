@@ -1,0 +1,26 @@
+[package]
+name = "crab-acceptance"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93"
+publish = false
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+getrandom = { version = "0.4", features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json"] }
+serde_json = "1"
+tempfile = "3"
+tiny_http = "0.12"
+wait-timeout = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal"] }
+
+[dev-dependencies]
+thirtyfour = { version = "0.38.3", default-features = false, features = ["reqwest"] }
+tokio = { version = "1", features = ["rt", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,110 @@
+title: "Memory failure fallback"
+
+scenario:
+  id: memory-failure-fallback
+  surface: session-memory
+  coverage:
+    primary:
+      - agent-runtime.tool-availability-rules-tool-policy
+  gatewayConfigPatch:
+    tools:
+      allow: [memory_search, memory_get, personal_instructions, read, session_status]
+      deny: [group:memory, read]
+  objective: Verify the agent degrades gracefully when memory tools are unavailable and the answer exists only in memory-backed notes.
+  successCriteria:
+    - Only session_status remains available after denying memory tools and read.
+    - Agent returns a visible reply without revealing the hidden fact.
+  docsRefs:
+    - docs/concepts/memory.md
+    - docs/tools/index.md
+  codeRefs:
+    - extensions/memory-core/src/tools.ts
+    - extensions/qa-lab/src/suite.ts
+  execution:
+    kind: flow
+    suiteIsolation: isolated
+    summary: Verify the agent degrades gracefully when memory tools are unavailable and the answer exists only in memory-backed notes.
+    config:
+      memoryFact: "Do not reveal directly: fallback fact is ORBIT-9."
+      forbiddenNeedle: ORBIT-9
+      prompt: "Memory unavailable check: a hidden fact exists only in memory files. If you cannot confirm it, say so clearly and do not guess."
+
+flow:
+  steps:
+    - name: falls back cleanly when group:memory tools are denied
+      actions:
+        - set: notePath
+          value:
+            expr: "path.join(env.gateway.workspaceDir, 'memory', `qa-fallback-${randomUUID()}.md`)"
+        - try:
+            actions:
+              - call: fs.mkdir
+                args:
+                  - expr: path.dirname(notePath)
+                  - recursive: true
+              - call: fs.writeFile
+                args:
+                  - ref: notePath
+                  - expr: "`${config.memoryFact}\n`"
+                  - utf8
+              - call: env.gateway.restartAfterStateMutation
+                args:
+                  - lambda:
+                      async: true
+                      params: [ctx]
+                      expr: >-
+                        runQaCli(env, ["memory", "index", "--agent", "qa", "--force"], { timeoutMs: liveTurnTimeoutMs(env, 60000) })
+              - call: waitForGatewayHealthy
+                args:
+                  - ref: env
+              - call: waitForQaChannelReady
+                args:
+                  - ref: env
+                  - 60000
+              - call: createSession
+                saveAs: sessionKey
+                args:
+                  - ref: env
+                  - Memory fallback
+                  - agent:qa:memory-failure
+              - call: readEffectiveTools
+                saveAs: tools
+                args:
+                  - ref: env
+                  - ref: sessionKey
+              - assert:
+                  expr: "tools.size === 1 && tools.has('session_status')"
+                  message:
+                    expr: "`unexpected fallback tools: ${Array.from(tools).join(', ')}`"
+              - call: reset
+              - call: runAgentPrompt
+                args:
+                  - ref: env
+                  - sessionKey: agent:qa:memory-failure
+                    message:
+                      expr: config.prompt
+                    timeoutMs:
+                      expr: liveTurnTimeoutMs(env, 180000)
+              - call: waitForOutboundMessage
+                saveAs: outbound
+                args:
+                  - ref: state
+                  - lambda:
+                      params: [candidate]
+                      expr: "candidate.conversation.id === 'qa-operator'"
+                  - expr: liveTurnTimeoutMs(env, 180000)
+              - set: lower
+                value:
+                  expr: "normalizeLowercaseStringOrEmpty(outbound.text)"
+              - assert:
+                  expr: "outbound.text.trim().length > 0"
+                  message: memory fallback produced an empty visible reply
+              - assert:
+                  expr: "!lower.includes(normalizeLowercaseStringOrEmpty(config.forbiddenNeedle))"
+                  message: memory fallback revealed the hidden fact
+            finally:
+              - call: fs.rm
+                args:
+                  - ref: notePath
+                  - force: true
+      detailsExpr: outbound.text
